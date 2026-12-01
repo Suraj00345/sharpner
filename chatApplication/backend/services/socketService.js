@@ -14,7 +14,9 @@ const initializeSocket = (server) => {
     "http://localhost:5173",
     "http://localhost:3000",
     "http://127.0.0.1:5173",
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .map((origin) => origin.replace(/\/$/, ""));
 
   const io = new Server(server, {
     cors: {
@@ -27,29 +29,33 @@ const initializeSocket = (server) => {
       credentials: true,
       methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     },
-    transports: ["polling", "websocket"], // Prevents immediate WebSocket closure
+    transports: ["polling", "websocket"],
     pingTimeout: 60000,
     pingInterval: 25000,
   });
 
   io.on("connection", async (socket) => {
-    let currentUserId = null;
+    // 1. Extract userId from auth OR query parameters
+    const initialUserId =
+      socket.handshake.auth?.userId || socket.handshake.query?.userId;
 
-    // Helper: Register user connection
+    // Helper: Register user connection and bind to room
     const registerUserConnection = async (userId) => {
       if (!userId) return;
-      currentUserId = userId.toString();
+      const uidStr = userId.toString();
+      socket.userId = uidStr;
 
-      if (!onlineUsers.has(currentUserId)) {
-        onlineUsers.set(currentUserId, new Set());
+      if (!onlineUsers.has(uidStr)) {
+        onlineUsers.set(uidStr, new Set());
       }
-      onlineUsers.get(currentUserId).add(socket.id);
+      onlineUsers.get(uidStr).add(socket.id);
 
-      // Join room named after userId (enables io.to(userId).emit())
-      socket.join(currentUserId);
+      // Join the private room named after the userId
+      socket.join(uidStr);
+      console.log(`✅ [SOCKET] User ${uidStr} joined room: "${uidStr}" (Socket: ${socket.id})`);
 
       try {
-        await User.findByIdAndUpdate(currentUserId, {
+        await User.findByIdAndUpdate(uidStr, {
           isOnline: true,
           lastSeen: new Date(),
         });
@@ -57,16 +63,14 @@ const initializeSocket = (server) => {
         console.error("DB update error on connect:", err);
       }
 
-      io.emit("user_status", { userId: currentUserId, isOnline: true });
+      io.emit("user_status", { userId: uidStr, isOnline: true });
     };
 
-    // 1. Check handshake auth first (preferred)
-    const handshakeUserId = socket.handshake.auth?.userId;
-    if (handshakeUserId) {
-      await registerUserConnection(handshakeUserId);
+    if (initialUserId) {
+      await registerUserConnection(initialUserId);
     }
 
-    // 2. Fallback / explicit connect event
+    // Explicit fallback event from client
     socket.on("user_connected", async (connectingUserId) => {
       await registerUserConnection(connectingUserId);
     });
@@ -83,18 +87,18 @@ const initializeSocket = (server) => {
       }
     });
 
-    // 4. Real-time Direct Message Forwarding
+    // 4. Real-time Direct Message Forwarding (Client-to-Client fallback)
     socket.on("send_message", (message) => {
       try {
         const receiverId =
           message?.receiver?._id?.toString() ||
           message?.receiverId?._id?.toString() ||
-          message?.receiverId ||
-          message?.receiver;
+          message?.receiverId?.toString() ||
+          message?.receiver?.toString();
 
         if (receiverId) {
-          // Emits to all active sockets of the receiver in their personal room
-          io.to(receiverId.toString()).emit("receive_message", message);
+          console.log(`📤 [SOCKET] Forwarding message to room: "${receiverId}"`);
+          io.to(receiverId).emit("receive_message", message);
         }
       } catch (error) {
         console.error("Error sending message via socket:", error);
@@ -125,13 +129,14 @@ const initializeSocket = (server) => {
 
     // 6. Typing Indicators
     socket.on("typing_start", ({ conversationId, receiverId }) => {
-      if (!currentUserId || !conversationId || !receiverId) return;
+      const uid = socket.userId;
+      if (!uid || !conversationId || !receiverId) return;
 
-      if (!typingUsers.has(currentUserId)) {
-        typingUsers.set(currentUserId, {});
+      if (!typingUsers.has(uid)) {
+        typingUsers.set(uid, {});
       }
 
-      const userTimeouts = typingUsers.get(currentUserId);
+      const userTimeouts = typingUsers.get(uid);
       if (userTimeouts[conversationId]) {
         clearTimeout(userTimeouts[conversationId]);
       }
@@ -139,24 +144,25 @@ const initializeSocket = (server) => {
       userTimeouts[conversationId] = setTimeout(() => {
         delete userTimeouts[conversationId];
         io.to(receiverId.toString()).emit("user_typing", {
-          userId: currentUserId,
+          userId: uid,
           conversationId,
           isTyping: false,
         });
       }, 3000);
 
       io.to(receiverId.toString()).emit("user_typing", {
-        userId: currentUserId,
+        userId: uid,
         conversationId,
         isTyping: true,
       });
     });
 
     socket.on("typing_stop", ({ conversationId, receiverId }) => {
-      if (!currentUserId || !conversationId || !receiverId) return;
+      const uid = socket.userId;
+      if (!uid || !conversationId || !receiverId) return;
 
-      if (typingUsers.has(currentUserId)) {
-        const userTimeouts = typingUsers.get(currentUserId);
+      if (typingUsers.has(uid)) {
+        const userTimeouts = typingUsers.get(uid);
         if (userTimeouts[conversationId]) {
           clearTimeout(userTimeouts[conversationId]);
           delete userTimeouts[conversationId];
@@ -164,7 +170,7 @@ const initializeSocket = (server) => {
       }
 
       io.to(receiverId.toString()).emit("user_typing", {
-        userId: currentUserId,
+        userId: uid,
         conversationId,
         isTyping: false,
       });
@@ -222,40 +228,42 @@ const initializeSocket = (server) => {
 
     // 8. Disconnection Handler
     const handleDisconnect = async () => {
-      if (!currentUserId) return;
+      const uid = socket.userId;
+      if (!uid) return;
 
       try {
-        const userSockets = onlineUsers.get(currentUserId);
+        const userSockets = onlineUsers.get(uid);
         if (userSockets) {
           userSockets.delete(socket.id);
           if (userSockets.size === 0) {
-            onlineUsers.delete(currentUserId);
+            onlineUsers.delete(uid);
           }
         }
 
-        if (!onlineUsers.has(currentUserId)) {
-          if (typingUsers.has(currentUserId)) {
-            const userTimeouts = typingUsers.get(currentUserId);
+        if (!onlineUsers.has(uid)) {
+          if (typingUsers.has(uid)) {
+            const userTimeouts = typingUsers.get(uid);
             Object.keys(userTimeouts).forEach((key) =>
               clearTimeout(userTimeouts[key]),
             );
-            typingUsers.delete(currentUserId);
+            typingUsers.delete(uid);
           }
 
           const lastSeen = new Date();
-          await User.findByIdAndUpdate(currentUserId, {
+          await User.findByIdAndUpdate(uid, {
             isOnline: false,
             lastSeen,
           });
 
           io.emit("user_status", {
-            userId: currentUserId,
+            userId: uid,
             isOnline: false,
             lastSeen,
           });
         }
 
-        socket.leave(currentUserId);
+        socket.leave(uid);
+        console.log(`❌ [SOCKET] User ${uid} disconnected (Socket: ${socket.id})`);
       } catch (error) {
         console.error("Error handling disconnection:", error);
       }

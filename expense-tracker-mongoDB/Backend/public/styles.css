@@ -1,0 +1,251 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe UI", Tahoma, Verdana, sans-serif;
+}
+
+body {
+  background-color: #f4f7f6;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  padding: 20px;
+}
+
+.container {
+  background: #ffffff;
+  width: 100%;
+  max-width: 650px;
+  padding: 30px;
+  margin-bottom: 250px;
+  border-radius: 10px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+}
+
+.header-div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.header-div h2 {
+  text-decoration: underline;
+}
+
+#premiumBtn {
+  padding: 12px 24px;
+  font-size: 16px;
+  font-weight: bold;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  animation: colorChange 6s infinite alternate ease-in-out;
+}
+
+@keyframes colorChange {
+  0% {
+    background-color: #3b82f6; /* Blue */
+  }
+  33% {
+    background-color: #8b5cf6; /* Purple */
+  }
+  66% {
+    background-color: #ec4899; /* Pink */
+  }
+  100% {
+    background-color: #10b981; /* Green */
+  }
+}
+
+h2 {
+  text-align: center;
+  color: #2c3e50;
+  margin-bottom: 20px;
+}
+
+h3 {
+  margin-top: 25px;
+  margin-bottom: 15px;
+  color: #34495e;
+}
+
+.form-group {
+  margin-bottom: 15px;
+}
+
+label {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 600;
+  color: #555;
+}
+
+input,
+select {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #ccc;
+  border-radius: 5px;
+  font-size: 0.95rem;
+}
+
+.btn-submit {
+  width: 100%;
+  background-color: #27ae60;
+  color: white;
+  padding: 12px;
+  border: none;
+  border-radius: 5px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 10px;
+}
+
+.btn-submit:hover {
+  background-color: #219150;
+}
+
+#expenseList {
+  list-style: none;
+}
+
+#expenseList li {
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  padding: 12px;
+  margin-bottom: 8px;
+  border-radius: 5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.btn-edit {
+  background-color: #f39c12;
+  color: white;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  margin-left: 8px;
+}
+
+.btn-delete {
+  background-color: #e74c3c;
+  color: white;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  margin-left: 6px;
+}
+
+/* ==========================================
+   LEADERBOARD BUTTON
+========================================== */
+
+#leaderboardBtn {
+  margin-top: 20px;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 16px;
+  background-color: #e7ba08;
+}
+
+#downloadBtn {
+  margin-top: 20px;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 16px;
+  background-color: #d5e708;
+}
+
+/* ==========================================
+   MODAL
+========================================== */
+
+.leaderboard-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+/* ==========================================
+   MODAL CONTENT
+========================================== */
+
+.leaderboard-content {
+  width: 500px;
+  max-width: 90%;
+  background: white;
+  padding: 30px;
+  border-radius: 12px;
+  position: relative;
+  max-height: 80vh;
+  overflow-y: auto;
+}
+
+/* ==========================================
+   CLOSE BUTTON
+========================================== */
+
+.close-btn {
+  position: absolute;
+  top: 10px;
+  right: 15px;
+  border: none;
+  background: none;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+/* ==========================================
+   LEADERBOARD ROW
+========================================== */
+
+.leaderboard-row {
+  display: grid;
+  grid-template-columns: 60px 1fr 120px;
+  align-items: center;
+  gap: 10px;
+  padding: 15px;
+  border-bottom: 1px solid #ddd;
+}
+
+/* ==========================================
+   RANK
+========================================== */
+
+.leaderboard-rank {
+  font-size: 20px;
+  font-weight: bold;
+}
+
+/* ==========================================
+   USER NAME
+========================================== */
+
+.leaderboard-name {
+  font-weight: 600;
+}
+
+/* ==========================================
+   AMOUNT
+========================================== */
+
+.leaderboard-amount {
+  text-align: right;
+  font-weight: bold;
+}

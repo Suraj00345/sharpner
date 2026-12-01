@@ -1,0 +1,4 @@
+user = surajkumarmanna2000_db_user
+password = j5XyxR2HNWoGKAk1
+
+mongodb+srv://surajkumarmanna2000_db_user:<db_password>@cluster0.494w2vm.mongodb.net/?appName=Cluster0

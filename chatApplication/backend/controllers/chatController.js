@@ -1,6 +1,7 @@
+const mongoose = require("mongoose");
 const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
-const {uploadFileToCloudinary} = require("../config/cloudinaryConfig");
+const { uploadFileToCloudinary } = require("../config/cloudinaryConfig");
 const response = require("../utils/responseHandler");
 
 // Helper to reliably extract user ID regardless of auth middleware casing
@@ -21,14 +22,18 @@ const sendMessage = async (req, res) => {
     const senderStr = senderId.toString();
     const receiverStr = receiverId.toString();
 
-    // Find or create conversation using reliable $all condition
+    // Convert to native ObjectIds for robust MongoDB querying
+    const senderObjId = new mongoose.Types.ObjectId(senderStr);
+    const receiverObjId = new mongoose.Types.ObjectId(receiverStr);
+
+    // Find or create conversation
     let conversation = await Conversation.findOne({
-      participants: { $all: [senderStr, receiverStr], $size: 2 },
+      participants: { $all: [senderObjId, receiverObjId], $size: 2 },
     });
 
     if (!conversation) {
       conversation = new Conversation({
-        participants: [senderStr, receiverStr].sort(),
+        participants: [senderObjId, receiverObjId],
       });
       await conversation.save();
     }
@@ -56,7 +61,7 @@ const sendMessage = async (req, res) => {
       return response(res, 400, "Message content or file is required");
     }
 
-    // Check if receiver is online via socket room or map
+    // Check if receiver is online via socket map
     const isReceiverOnline = req.socketUserMap
       ? req.socketUserMap.has(receiverStr) &&
         req.socketUserMap.get(receiverStr)?.size > 0
@@ -67,12 +72,12 @@ const sendMessage = async (req, res) => {
 
     const message = new Message({
       conversation: conversation._id,
-      sender: senderStr,
-      receiver: receiverStr,
+      sender: senderObjId,
+      receiver: receiverObjId,
       content: content?.trim() || null,
       contentType,
       imageOrVideoURL,
-      imageOrVideoUrl: imageOrVideoURL, // Backwards compatibility for client
+      imageOrVideoUrl: imageOrVideoURL,
       messageStatus: initialStatus,
     });
 
@@ -89,7 +94,17 @@ const sendMessage = async (req, res) => {
 
     // Realtime direct room delivery
     if (req.io) {
+      console.log(
+        `📢 [BACKEND] Emitting receive_message to room: "${receiverStr}"`,
+      );
       req.io.to(receiverStr).emit("receive_message", populatedMessage);
+
+      // Also emit to sender's other tabs/devices if any
+      req.io.to(senderStr).emit("message_send", populatedMessage);
+    } else {
+      console.error(
+        "❌ [BACKEND ERROR] req.io is UNDEFINED. Check your server.js middleware placement!",
+      );
     }
 
     return response(res, 201, "Message sent successfully", populatedMessage);
@@ -103,8 +118,10 @@ const sendMessage = async (req, res) => {
 const getConversation = async (req, res) => {
   const userId = getUserId(req);
   try {
+    const userObjId = new mongoose.Types.ObjectId(userId.toString());
+
     const conversations = await Conversation.find({
-      participants: userId,
+      participants: userObjId,
     })
       .populate("participants", "username profilePicture isOnline lastSeen")
       .populate({
@@ -221,7 +238,6 @@ const markAsRead = async (req, res) => {
       for (const message of updatedMessages) {
         const senderId = message.sender?.toString();
         if (senderId) {
-          // Emit directly to sender's personal room
           req.io.to(senderId).emit("message_status_update", {
             messageId: message._id,
             messageStatus: "read",
@@ -258,7 +274,6 @@ const deleteMessage = async (req, res) => {
 
     await message.deleteOne();
 
-    // Realtime deletion emission matching client listener spec
     if (req.io) {
       req.io.to(receiverId).emit("message_deleted", {
         deletedMessageId: messageId,

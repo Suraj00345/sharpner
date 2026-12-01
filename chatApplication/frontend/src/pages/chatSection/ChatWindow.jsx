@@ -151,7 +151,7 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
   };
 
   const handleFileChange = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (file) {
       if (filePreview) {
         URL.revokeObjectURL(filePreview);
@@ -162,27 +162,33 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
   };
 
   const handleSendMessage = async (e) => {
-    if (e) e.preventDefault();
+    if (e?.preventDefault) {
+      e.preventDefault();
+    }
     if (!selectedContact) return;
     if (!message.trim() && !selectedFile) return;
+
+    const textContent = message.trim();
+    const fileToSend = selectedFile;
+
+    // Clear input state immediately
+    setMessage("");
+    clearSelectedFile();
+    setShowEmojiPicker(false);
 
     try {
       const formData = new FormData();
       formData.append("receiverId", selectedContact._id);
 
-      const status = online ? "delivered" : "sending";
+      const status = online ? "delivered" : "sent";
       formData.append("messageStatus", status);
 
-      if (message.trim()) {
-        formData.append("content", message.trim());
+      if (textContent) {
+        formData.append("content", textContent);
       }
-      if (selectedFile) {
-        formData.append("media", selectedFile, selectedFile.name);
+      if (fileToSend) {
+        formData.append("media", fileToSend, fileToSend.name);
       }
-
-      setMessage("");
-      clearSelectedFile();
-      setShowEmojiPicker(false);
 
       await sendMessage(formData);
     } catch (error) {
@@ -298,6 +304,7 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
         } flex items-center border-b shadow-sm z-10`}
       >
         <button
+          type="button"
           className="mr-2 focus:outline-none"
           onClick={() => setSelectedContact(null)}
         >
@@ -329,10 +336,10 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
           )}
         </div>
         <div className="flex items-center space-x-4">
-          <button className="focus:outline-none hover:opacity-80">
+          <button type="button" className="focus:outline-none hover:opacity-80">
             <FaVideo className="h-5 w-5" />
           </button>
-          <button className="focus:outline-none hover:opacity-80">
+          <button type="button" className="focus:outline-none hover:opacity-80">
             <FaEllipsisH className="h-5 w-5" />
           </button>
         </div>
@@ -431,9 +438,8 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
         </div>
       )}
 
-      {/* Message Input Footer */}
-      <form
-        onSubmit={handleSendMessage}
+      {/* Message Input Footer (Using <div> and button type="button" to prevent native form reload) */}
+      <div
         className={`p-3 border-t flex items-center gap-2 relative ${
           theme === "dark"
             ? "bg-gray-800 border-gray-700"
@@ -473,7 +479,7 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              handleSendMessage();
+              handleSendMessage(e);
             }
           }}
           placeholder="Type a message..."
@@ -485,7 +491,8 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
         />
 
         <button
-          type="submit"
+          type="button"
+          onClick={(e) => handleSendMessage(e)}
           disabled={!message.trim() && !selectedFile}
           className={`p-2 rounded-full text-white transition-opacity ${
             !message.trim() && !selectedFile
@@ -495,7 +502,7 @@ const ChatWindow = ({ selectedContact, setSelectedContact }) => {
         >
           <FaPaperPlane className="w-4 h-4" />
         </button>
-      </form>
+      </div>
     </div>
   );
 };

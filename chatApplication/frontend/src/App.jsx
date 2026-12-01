@@ -1,6 +1,5 @@
 import "./App.css";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
-import "./App.css";
 import Login from "../src/pages/userLogin/Login";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -18,21 +17,22 @@ function App() {
   const { user } = useUserStore();
   const { setCurrentUser, initiSocketListners, cleanup } = useChatStore();
 
+  const userId = user?._id;
+
   useEffect(() => {
-    if (user?._id) {
+    if (userId) {
+      setCurrentUser(user);
       const socket = initializeSocket();
 
       if (socket) {
-        setCurrentUser(user);
         initiSocketListners();
       }
-    }
-
-    return () => {
+    } else {
+      // Clean up ONLY when logged out (userId is null/undefined)
       cleanup();
       disconnectSocket();
-    };
-  }, [user, setCurrentUser, initiSocketListners, cleanup]);
+    }
+  }, [userId]); // 👈 ONLY depend on primitive userId string
 
   return (
     <>

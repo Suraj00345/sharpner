@@ -18,6 +18,7 @@ export const useChatStore = create((set, get) => ({
     const socket = getSocket();
     if (!socket) return;
 
+    // Clean up any stale listeners to avoid duplicate bindings
     socket.off("receive_message");
     socket.off("user_typing");
     socket.off("user_status");
@@ -27,7 +28,9 @@ export const useChatStore = create((set, get) => ({
     socket.off("message_error");
     socket.off("message_deleted");
 
+    // Real-time message listener
     socket.on("receive_message", (message) => {
+      console.log("⚡ [SOCKET CLIENT] Received message:", message);
       get().receiveMessage(message);
     });
 
@@ -41,13 +44,22 @@ export const useChatStore = create((set, get) => ({
       }));
     });
 
-    socket.on("message_status_update", ({ messageId, messageStatus }) => {
-      set((state) => ({
-        messages: state.messages.map((msg) =>
-          msg._id === messageId ? { ...msg, messageStatus } : msg,
-        ),
-      }));
-    });
+    socket.on(
+      "message_status_update",
+      ({ messageId, messageIds, messageStatus }) => {
+        set((state) => ({
+          messages: state.messages.map((msg) => {
+            if (messageId && msg._id === messageId) {
+              return { ...msg, messageStatus };
+            }
+            if (messageIds && messageIds.includes(msg._id)) {
+              return { ...msg, messageStatus };
+            }
+            return msg;
+          }),
+        }));
+      },
+    );
 
     socket.on("reaction_update", ({ messageId, reactions }) => {
       set((state) => ({
@@ -64,7 +76,7 @@ export const useChatStore = create((set, get) => ({
     });
 
     socket.on("message_error", (error) => {
-      console.error("Message error:", error);
+      console.error("Socket message error:", error);
     });
 
     socket.on("user_typing", ({ userId, conversationId, isTyping }) => {
@@ -91,6 +103,7 @@ export const useChatStore = create((set, get) => ({
       });
     });
 
+    // Query status for contacts in conversation list
     const { conversations, currentUser } = get();
     const list = Array.isArray(conversations?.data)
       ? conversations.data
@@ -203,7 +216,7 @@ export const useChatStore = create((set, get) => ({
       }
     }
 
-    // Determine content type accurately for image or video
+    // Determine type for optimistic preview
     let contentType = "text";
     let previewUrl = null;
 
@@ -215,7 +228,9 @@ export const useChatStore = create((set, get) => ({
     const tempId = `temp-${Date.now()}`;
     const optimisticMessage = {
       _id: tempId,
+      tempId,
       sender: { _id: senderId },
+      receiver: { _id: receiverId },
       receiverId: { _id: receiverId },
       conversation: conversationId,
       imageOrVideoUrl: previewUrl,
@@ -231,30 +246,36 @@ export const useChatStore = create((set, get) => ({
     }));
 
     try {
-      // Allow browser to calculate boundary headers automatically for multipart FormData
       const { data } = await axiosInstance.post("/chat/send-message", formData);
-
       const messageData = data?.data || data;
 
-      // Revoke local blob to prevent memory leaks once real Cloudinary URL returns
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
       }
 
+      const formattedSavedMessage = {
+        ...messageData,
+        imageOrVideoUrl:
+          messageData.imageOrVideoUrl || messageData.imageOrVideoURL,
+        imageOrVideoURL:
+          messageData.imageOrVideoURL || messageData.imageOrVideoUrl,
+      };
+
+      // Emit client-side socket event as reliable broadcast fallback
+      const socket = getSocket();
+      if (socket) {
+        socket.emit("send_message", formattedSavedMessage);
+      }
+
       set((state) => ({
         messages: state.messages.map((msg) =>
-          msg._id === tempId
-            ? {
-                ...messageData,
-                imageOrVideoUrl:
-                  messageData.imageOrVideoUrl || messageData.imageOrVideoURL,
-                imageOrVideoURL:
-                  messageData.imageOrVideoURL || messageData.imageOrVideoUrl,
-              }
+          msg._id === tempId || msg.tempId === tempId
+            ? formattedSavedMessage
             : msg,
         ),
       }));
-      return messageData;
+
+      return formattedSavedMessage;
     } catch (error) {
       console.error("Error sending message:", error);
       set((state) => ({
@@ -270,17 +291,39 @@ export const useChatStore = create((set, get) => ({
   receiveMessage: async (message) => {
     if (!message) return;
 
+    console.log("⚡ [SOCKET CLIENT] Raw received message:", message);
+
     const { currentConversation, currentUser, messages } = get();
 
-    const messageExists = messages.some((msg) => msg._id === message._id);
-    if (messageExists) return;
+    // 1. Prevent duplicate rendering
+    const messageId = String(message._id || message.tempId || "");
+    const exists = messages.some(
+      (m) =>
+        String(m._id) === messageId ||
+        (m.tempId && String(m.tempId) === messageId),
+    );
+    if (exists) return;
 
+    // 2. Normalize incoming IDs (handles populated objects AND unpopulated raw strings/ObjectIds)
     const incomingConvId = String(
       message.conversation?._id || message.conversation || "",
-    );
+    ).trim();
+
     const activeConvId = String(
       currentConversation?._id || currentConversation || "",
-    );
+    ).trim();
+
+    const senderId = String(message.sender?._id || message.sender || "").trim();
+
+    const receiverId = String(
+      message.receiver?._id ||
+        message.receiverId?._id ||
+        message.receiverId ||
+        message.receiver ||
+        "",
+    ).trim();
+
+    const currentUserId = String(currentUser?._id || "").trim();
 
     const formattedMessage = {
       ...message,
@@ -288,35 +331,56 @@ export const useChatStore = create((set, get) => ({
       imageOrVideoURL: message.imageOrVideoURL || message.imageOrVideoUrl,
     };
 
-    if (incomingConvId && incomingConvId === activeConvId) {
+    // 3. Match: Is this message for the currently active chat?
+    // Matches if:
+    // a) Conversation IDs match
+    // b) Active chat is currently set to the sender's User ID (contact click)
+    // c) The active conversation has the sender as a participant
+    const isForCurrentChat =
+      (incomingConvId && activeConvId && incomingConvId === activeConvId) ||
+      (senderId && activeConvId && senderId === activeConvId);
+
+    console.log("🔍 Match Check:", {
+      incomingConvId,
+      activeConvId,
+      senderId,
+      isForCurrentChat,
+    });
+
+    if (isForCurrentChat) {
+      if (!currentConversation && incomingConvId) {
+        set({ currentConversation: incomingConvId });
+      }
+
       set((state) => ({
         messages: [...state.messages, formattedMessage],
       }));
 
-      const receiverId =
-        message.receiver?._id || message.receiverId?._id || message.receiverId;
-      if (receiverId === currentUser?._id) {
+      if (receiverId === currentUserId) {
         get().markMessagesAsRead();
       }
     }
 
+    // 4. Update conversation list preview & unread badge
     set((state) => {
       const isDataObj = Boolean(state.conversations?.data);
       const list = isDataObj
         ? state.conversations.data
         : state.conversations || [];
+      const convExists = list.some((c) => String(c._id) === incomingConvId);
 
-      const updatedConversations = list.map((conv) => {
+      if (!convExists) {
+        get().fetchConversations();
+        return state;
+      }
+
+      const updated = list.map((conv) => {
         if (String(conv._id) === incomingConvId) {
-          const receiverId =
-            message.receiver?._id ||
-            message.receiverId?._id ||
-            message.receiverId;
           return {
             ...conv,
             lastMessage: formattedMessage,
             unreadCount:
-              receiverId === currentUser?._id && incomingConvId !== activeConvId
+              receiverId === currentUserId && !isForCurrentChat
                 ? (conv.unreadCount || 0) + 1
                 : conv.unreadCount || 0,
           };
@@ -326,8 +390,8 @@ export const useChatStore = create((set, get) => ({
 
       return {
         conversations: isDataObj
-          ? { ...state.conversations, data: updatedConversations }
-          : updatedConversations,
+          ? { ...state.conversations, data: updated }
+          : updated,
       };
     });
   },
